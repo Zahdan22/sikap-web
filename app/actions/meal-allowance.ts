@@ -116,10 +116,14 @@ async function activePeriod(today: string, outletId: string) {
     .select('id,nama,tanggal_mulai,tanggal_selesai')
     .eq('outlet_id', outletId)
     .lte('tanggal_mulai', today).gte('tanggal_selesai', today)
-    .order('tanggal_mulai', { ascending: false }).limit(2)
+    .order('tanggal_mulai', { ascending: true })
   if (error) throw new Error('Periode kerja belum dapat dimuat.')
-  if ((data || []).length > 1) throw new Error('Ditemukan lebih dari satu periode kerja aktif. Hubungi manager.')
-  return (data?.[0] || null) as WorkPeriod | null
+  // Overlapping periods are allowed (e.g. a weekly period inside a monthly
+  // one). Show the widest so crew and managers can browse the most dates.
+  const periods = (data || []) as WorkPeriod[]
+  return periods.reduce<WorkPeriod | null>((widest, period) => (
+    !widest || period.tanggal_selesai > widest.tanggal_selesai ? period : widest
+  ), null)
 }
 
 function selectedDateForPeriod(period: WorkPeriod | null, requestedDate: string | undefined, today: string) {

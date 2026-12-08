@@ -8,7 +8,7 @@ import { resolveAttendancePenaltyRule } from '@/lib/attendance-penalty-rules'
 import { loadAttendancePenaltyRuleHistory } from '@/lib/attendance-penalty-rule-store'
 import { mealAllowancePointsApplyOn } from '@/lib/meal-allowance-point-settings'
 import { loadMealAllowancePointSetting } from '@/lib/meal-allowance-point-settings-store'
-import { purgeCompletedMealAllowanceData } from '@/lib/meal-allowance-cleanup'
+import { purgeCompletedMealAllowanceData, snapshottedMealPeriods, isSnapshottedMealDate } from '@/lib/meal-allowance-cleanup'
 import { loadAllPayrollRows, loadPayrollRowsForIds } from '@/lib/payroll-pagination'
 import { violationError, validViolationDate, jakartaDate, type AttendanceViolation, type AttendanceViolationKind, type MealViolation, type Violation, type ViolationInput, type ViolationCrew, type ViolationPeriod, type ViolationTableRow } from '@/lib/violations'
 
@@ -139,6 +139,16 @@ async function automaticMealViolations(period: { id: number; tanggal_mulai: stri
     .range(from, to))
   if (claimsResult.error) return { success: false as const, message: 'Data jatah makan otomatis belum dapat dimuat.' }
 
+  // An overlapping period (e.g. a finished weekly period inside this monthly
+  // one) may already have snapshotted and purged these dates. Its saved
+  // violations are the record there; deriving live would flag purged reports.
+  let snapshotted: Awaited<ReturnType<typeof snapshottedMealPeriods>>
+  try {
+    snapshotted = await snapshottedMealPeriods(outletId)
+  } catch {
+    return { success: false as const, message: 'Data jatah makan otomatis belum dapat dimuat.' }
+  }
+
   const claimKeys = new Set((claimsResult.data || []).map((row) => `${row.user_id}:${row.meal_date}`))
   const persistedScheduleIds = new Set(persisted.map((row) => row.schedule_id))
   const approvedLeaves = (approvedLeaveResult.data || []).filter((row) => activeCrewIds.has(row.user_id))
@@ -148,7 +158,7 @@ async function automaticMealViolations(period: { id: number; tanggal_mulai: stri
     // The due time is the end of the schedule's calendar day in Jakarta.
     // `tanggal < today` means the cutoff (23:59:59) has definitely passed.
     const isApprovedLeave = approvedLeaves.some((leave) => leave.user_id === schedule.user_id && leave.tanggal_mulai <= schedule.tanggal && leave.tanggal_selesai >= schedule.tanggal)
-    if (persistedScheduleIds.has(schedule.id) || !mealAllowancePointsApplyOn(schedule.tanggal, pointSettingResult.data) || schedule.tanggal >= today || isApprovedLeave || claimKeys.has(`${schedule.user_id}:${schedule.tanggal}`)) continue
+    if (persistedScheduleIds.has(schedule.id) || isSnapshottedMealDate(schedule.tanggal, snapshotted) || !mealAllowancePointsApplyOn(schedule.tanggal, pointSettingResult.data) || schedule.tanggal >= today || isApprovedLeave || claimKeys.has(`${schedule.user_id}:${schedule.tanggal}`)) continue
     const rule = resolveAttendancePenaltyRule(penaltyRulesResult.data, schedule.tanggal, { kind: 'missing_meal' })
     if (rule) rows.push({
       id: `meal-${schedule.id}-missing`, source: 'meal', schedule_id: schedule.id,

@@ -47,6 +47,47 @@ async function finishedPeriods(today: string, outletId: string) {
   return (data || []) as WorkPeriod[]
 }
 
+/** Periods that have not ended yet, whose live meal reports must be kept. */
+async function openPeriods(today: string, outletId: string) {
+  const { data, error } = await supabaseAdmin
+    .from('periode_kerja')
+    .select('id,tanggal_mulai,tanggal_selesai')
+    .eq('outlet_id', outletId)
+    .gte('tanggal_selesai', today)
+  if (error) throw new Error('Periode jatah makan yang masih berjalan belum dapat dimuat.')
+  return (data || []) as WorkPeriod[]
+}
+
+function dateInPeriods(date: string, periods: WorkPeriod[]) {
+  return periods.some((period) => period.tanggal_mulai <= date && period.tanggal_selesai >= date)
+}
+
+/**
+ * Date ranges whose meal reports were already snapshotted and purged. Missing
+ * reports on these dates come only from `meal_allowance_missing_violations`;
+ * deriving them live would treat every purged (valid) report as missing.
+ */
+export async function snapshottedMealPeriods(outletId: string) {
+  const { data: periods, error } = await supabaseAdmin
+    .from('periode_kerja')
+    .select('id,tanggal_mulai,tanggal_selesai')
+    .eq('outlet_id', outletId)
+  if (error) throw new Error('Periode jatah makan belum dapat dimuat.')
+  const ids = (periods || []).map((period) => period.id)
+  if (!ids.length) return [] as WorkPeriod[]
+  const { data: cleanups, error: cleanupError } = await supabaseAdmin
+    .from('meal_allowance_period_cleanups')
+    .select('period_id')
+    .in('period_id', ids)
+  if (cleanupError) throw new Error('Status pembersihan jatah makan belum dapat dimuat.')
+  const cleaned = new Set((cleanups || []).map((row) => row.period_id))
+  return ((periods || []) as WorkPeriod[]).filter((period) => cleaned.has(period.id))
+}
+
+export function isSnapshottedMealDate(date: string, periods: WorkPeriod[]) {
+  return dateInPeriods(date, periods)
+}
+
 async function claimsInPeriod(period: WorkPeriod, crewIds: string[], outletId: string) {
   if (!crewIds.length) return [] as MealClaim[]
   const rows: MealClaim[] = []
@@ -203,6 +244,11 @@ export async function purgeCompletedMealAllowanceData(outletId: string, now = ne
   const pointSettingResult = await loadMealAllowancePointSetting(outletId)
   if (pointSettingResult.error) throw new Error('Pengaturan poin jatah makan belum dapat dimuat.')
 
+  // Periods may overlap (for example a weekly period inside a monthly one).
+  // Reports on dates that an unfinished period still covers stay in place;
+  // that period's own cleanup removes them once it ends.
+  const stillOpen = await openPeriods(today, outletId)
+
   for (const period of await finishedPeriods(today, outletId)) {
     const state = await cleanupState(period.id)
     // A completed period is immutable: its reports have already been removed
@@ -220,15 +266,16 @@ export async function purgeCompletedMealAllowanceData(outletId: string, now = ne
       await markSnapshotComplete(period.id, now.toISOString())
     }
 
-    if (claims.length) {
-      const photos = [...new Set(claims.flatMap((claim) => claim.photo_path ? [claim.photo_path] : []))]
+    const removable = claims.filter((claim) => !dateInPeriods(claim.meal_date, stillOpen))
+    if (removable.length) {
+      const photos = [...new Set(removable.flatMap((claim) => claim.photo_path ? [claim.photo_path] : []))]
       await removePhotos(photos)
-      await removeClaims(claims)
-      summary.claims += claims.length
+      await removeClaims(removable)
+      summary.claims += removable.length
       summary.photos += photos.length
     }
 
-    if (!state?.claims_deleted_at || claims.length) await markClaimsDeleted(period.id, now.toISOString())
+    await markClaimsDeleted(period.id, now.toISOString())
     summary.periods += 1
   }
 
