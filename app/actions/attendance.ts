@@ -168,7 +168,14 @@ export async function submitCheckOut(latitude: number, longitude: number, imageD
   if (!attendance?.jam_masuk_aktual) return { success: false, message: 'Kamu belum check-in untuk jadwal ini.' }
   if (attendance.jam_pulang_aktual) return { success: false, message: 'Check-out untuk jadwal ini sudah tercatat.' }
 
-  const status = evaluateCheckOut({ tanggal: schedule.tanggal, jamMulai: schedule.jam_mulai, jamSelesai: schedule.jam_selesai }, now)
+  // evaluateCheckOut throws for a too-early or expired check-out. Return it as a
+  // normal result: an uncaught throw reaches the crew as a masked React error.
+  let status: ReturnType<typeof evaluateCheckOut>
+  try {
+    status = evaluateCheckOut({ tanggal: schedule.tanggal, jamMulai: schedule.jam_mulai, jamSelesai: schedule.jam_selesai }, now)
+  } catch (error) {
+    return { success: false, message: error instanceof Error ? error.message : 'Waktu check-out belum diizinkan.' }
+  }
   const photo = await uploadPhoto(user.id, imageDataUrl, 'pulang')
   if ('error' in photo) return { success: false, message: photo.error || 'Upload foto absensi gagal.' }
   const { data: updated, error } = await supabaseAdmin.from('attendance').update({
