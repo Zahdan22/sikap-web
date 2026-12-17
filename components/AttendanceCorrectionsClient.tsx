@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import PageHeader from './PageHeader'
 import CorrectionEvidenceInput from './CorrectionEvidenceInput'
 import { useDialog } from './ui/DialogProvider'
+import { actionFailureMessage } from '@/lib/action-failure-message'
 import { correctionCrewOptions, correctionDetail, correctionSchedules, loadAttendanceCorrections, reviewAttendanceCorrection, submitAttendanceCorrection } from '@/app/actions/attendance-corrections'
 import { correctionReasons, correctionStatuses, jakartaInput, type Correction, type CorrectionEvent, type CorrectionSchedule } from '@/lib/attendance-corrections'
 
@@ -102,7 +103,7 @@ export default function AttendanceCorrectionsClient({ manager, userId, backHref 
       formElement.reset(); setKind('masuk'); setNextDay(false)
       setPage(0); setStatus(manager ? 'pending' : 'all'); setShowForm(false)
       await load()
-    } catch { setFormError('Pengajuan gagal dikirim. Periksa koneksi lalu coba lagi.') }
+    } catch (error) { setFormError(actionFailureMessage(error, 'Pengajuan gagal dikirim. Periksa koneksi lalu coba lagi.')) }
     finally { setSaving(false) }
   }
 

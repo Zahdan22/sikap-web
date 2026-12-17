@@ -5,6 +5,7 @@ import PageHeader from './PageHeader'
 import Spinner from './Spinner'
 import CorrectionEvidenceInput from './CorrectionEvidenceInput'
 import { useDialog } from './ui/DialogProvider'
+import { actionFailureMessage } from '@/lib/action-failure-message'
 import { cancelViolationAppeal, loadViolationAppealContext, loadViolationAppealData, reviewViolationAppeal, submitViolationAppeal, violationAppealEvidenceUrl } from '@/app/actions/violation-appeals'
 import { formatAppealDate, formatRupiah, violationAppealStatuses, type AppealViolation, type ViolationAppeal } from '@/lib/violation-appeals'
 import type { ViolationPeriod } from '@/lib/violations'
@@ -86,7 +87,7 @@ export default function ViolationAppealsClient({ mode, backHref }: { mode: 'crew
       const result = await submitViolationAppeal(form)
       if (!result.success) { toast(result.message, 'error'); return }
       toast(result.message, 'success'); setOpenViolation(null); await load(periodId)
-    } catch { toast('Banding belum dapat dikirim. Periksa koneksi lalu coba lagi.', 'error') }
+    } catch (error) { toast(actionFailureMessage(error, 'Banding belum dapat dikirim. Periksa koneksi lalu coba lagi.'), 'error') }
     finally { setSubmitting(false) }
   }
 
