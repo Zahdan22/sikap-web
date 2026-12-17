@@ -27,6 +27,22 @@ export function isCheckOutGraceExpired(shift: ShiftTime, currentTime = new Date(
   return currentTime.getTime() > getShiftEndAt(shift).getTime() + CHECK_OUT_GRACE_MINUTES * 60 * 1000
 }
 
+/**
+ * Whether check-out should still target yesterday's overnight shift: it crosses
+ * midnight, was checked in, has no check-out, and its grace window is still open.
+ * Once the window closes, today's shift is the one to check out from.
+ */
+export function shouldCheckOutPreviousShift(
+  shift: ShiftTime,
+  attendance: { jam_masuk_aktual: string | null; jam_pulang_aktual: string | null } | null | undefined,
+  currentTime = new Date(),
+) {
+  return shift.jamSelesai <= shift.jamMulai
+    && Boolean(attendance?.jam_masuk_aktual)
+    && !attendance?.jam_pulang_aktual
+    && !isCheckOutGraceExpired(shift, currentTime)
+}
+
 export function evaluateCheckIn(
   shift: ShiftTime,
   checkInTime: Date

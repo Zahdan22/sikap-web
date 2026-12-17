@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { calculateDistance } from '@/lib/geo'
-import { evaluateCheckIn, evaluateCheckOut } from '@/lib/attendance-status'
+import { evaluateCheckIn, evaluateCheckOut, shouldCheckOutPreviousShift } from '@/lib/attendance-status'
 
 type AttendanceActionResult = { success: true; status: string; menitTelat?: number; photoPath: string } | { success: false; message: string }
 
@@ -150,7 +150,10 @@ export async function submitCheckOut(latitude: number, longitude: number, imageD
     const { data: previousAttendance, error } = await supabase.from('attendance')
       .select('jam_masuk_aktual, jam_pulang_aktual').eq('schedule_id', previousSchedule.id).eq('user_id', user.id).maybeSingle()
     if (error) return { success: false, message: 'Gagal membaca absensi semalam: ' + error.message }
-    if (previousAttendance?.jam_masuk_aktual && !previousAttendance.jam_pulang_aktual) schedule = previousSchedule
+    // A missed overnight check-out must not block today's shift: only use
+    // yesterday's shift while its check-out window is still open.
+    const previousShift = { tanggal: previousSchedule.tanggal, jamMulai: previousSchedule.jam_mulai, jamSelesai: previousSchedule.jam_selesai }
+    if (shouldCheckOutPreviousShift(previousShift, previousAttendance, now)) schedule = previousSchedule
   }
   if (!schedule) {
     const { data: todaySchedule, error: todayError } = await supabase
